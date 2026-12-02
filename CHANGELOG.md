@@ -1,4 +1,4 @@
-## 0.1.8 (Unreleased)
+## 0.1.8 (December 2, 2026)
 
 Features:
 

@@ -8,42 +8,32 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 )
 
-func TestProjectAndAPIKey(t *testing.T) {
+func TestProject(t *testing.T) {
 	f := newFakeAPI(t)
-	cfg := func(name string, isDefault bool, expires string) string {
-		d := "false"
-		if isDefault {
-			d = "true"
-		}
+	cfg := func(name string, isDefault string) string {
 		return `
 resource "cloudxino_project" "staging" {
   name        = "` + name + `"
   description = "test servers"
-  is_default  = ` + d + `
-}
-resource "cloudxino_api_key" "ci" {
-  name            = "ci"
-  role            = "developer"
-  expires_in_days = ` + expires + `
+  is_default  = ` + isDefault + `
 }`
 	}
-	var keyID string
+	var id string
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
-				Config:           cfg("Staging", false, "0"),
+				Config:           cfg("Staging", "false"),
 				ConfigPlanChecks: noChanges,
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("cloudxino_project.staging", "is_default", "false"),
-					resource.TestCheckResourceAttrSet("cloudxino_api_key.ci", "key"),
-					resource.TestCheckResourceAttr("cloudxino_api_key.ci", "expires_at", ""),
-					sameAttr("cloudxino_api_key.ci", "id", &keyID),
+					resource.TestCheckResourceAttr("cloudxino_project.staging", "description", "test servers"),
+					sameAttr("cloudxino_project.staging", "id", &id),
 				),
 			},
 			{
 				// rename, then take the default
-				Config: cfg("QA", true, "0"),
+				Config: cfg("QA", "true"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply:             []plancheck.PlanCheck{plancheck.ExpectResourceAction("cloudxino_project.staging", plancheck.ResourceActionUpdate)},
 					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
@@ -51,22 +41,16 @@ resource "cloudxino_api_key" "ci" {
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("cloudxino_project.staging", "name", "QA"),
 					resource.TestCheckResourceAttr("cloudxino_project.staging", "is_default", "true"),
+					sameAttr("cloudxino_project.staging", "id", &id),
 				),
 			},
 			{
-				Config:      cfg("QA", false, "0"),
+				Config:      cfg("QA", "false"),
 				ExpectError: regexp.MustCompile("Cannot unset the default project"),
 			},
+			{ResourceName: "cloudxino_project.staging", ImportState: true, ImportStateVerify: true},
 			{
-				// a new expiry replaces the key
-				Config: cfg("QA", true, "90"),
-				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("cloudxino_api_key.ci", plancheck.ResourceActionDestroyBeforeCreate)},
-				},
-				Check: resource.TestCheckResourceAttr("cloudxino_api_key.ci", "expires_at", "2027-03-02T00:00:00+00:00"),
-			},
-			{
-				// hand the default back so the project can be destroyed
+				// hand the default back (as another project taking it would) so this one can be destroyed
 				PreConfig: func() {
 					f.mu.Lock()
 					defer f.mu.Unlock()
@@ -74,12 +58,12 @@ resource "cloudxino_api_key" "ci" {
 						p["is_default"] = p["id"] == "p1"
 					}
 				},
-				Config:           cfg("QA", false, "90"),
+				Config:           cfg("QA", "false"),
 				ConfigPlanChecks: noChanges,
 			},
 		},
 	})
-	if len(f.apikeys) != 0 || len(f.projects) != 2 {
-		t.Fatalf("left: %v %v", f.apikeys, f.projects)
+	if len(f.projects) != 2 {
+		t.Fatalf("left: %v", f.projects)
 	}
 }

@@ -15,8 +15,6 @@ Features:
 - New resource `cloudxino_container_registry`: Container Hub registries, for a container host's
   `registry_ids`.
 - New resource `cloudxino_project`: projects, with `is_default` to make one the team's default.
-- New resource `cloudxino_api_key`: API keys with a `role` and optional expiry; the secret is
-  exported as the sensitive `key`. Any change replaces the key.
 - New resource `cloudxino_kubernetes_node_pool`: extra node pools for a cluster, with
   `node_count`, autoscaling (`autoscale_min`, `autoscale_max`), `labels` and `taints` changed in place.
 - `cloudxino_server`: `daily_backups` and `backup_keep_days`, managed only when set.
@@ -24,7 +22,7 @@ Features:
   instead of replacing it. New computed `vpc_ip`, the server's address in its VPC.
 
 Uses cloudxino-go with the `VPCs` and `Volumes` services, `Servers.SetVPC` / `WaitVPC` and
-`Servers.SetBackupPolicy`, and the `Databases`, `Buckets` and `Registries` services, `APIKeys` and `Projects.SetDefault`.
+`Servers.SetBackupPolicy`, and the `Databases`, `Buckets` and `Registries` services, and `Projects.SetDefault`.
 
 ## 0.1.7 (November 26, 2026)
 

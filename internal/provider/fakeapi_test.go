@@ -30,7 +30,6 @@ type fakeAPI struct {
 	buckets      map[string]map[string]any
 	regs         map[string]map[string]any
 	projects     map[string]map[string]any
-	apikeys      map[string]map[string]any
 	ripsOff      bool // reserved IPs turned off: every create answers 503 unavailable
 	clusters     map[string]map[string]any
 	pools        map[string]map[string]any // pool id -> pool (with "cluster_id")
@@ -49,7 +48,6 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 			"p1": {"id": "p1", "name": "Default", "is_default": true},
 			"p2": {"id": "p2", "name": "Staging", "is_default": false},
 		},
-		apikeys:  map[string]map[string]any{},
 		clusters: map[string]map[string]any{}, pools: map[string]map[string]any{},
 	}
 	f.mcs = newFakeMCS()
@@ -105,8 +103,6 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.registryAPI(w, r, parts, body)
 	case parts[0] == "projects":
 		f.projectAPI(w, r, parts, body)
-	case parts[0] == "api" && len(parts) >= 2 && parts[1] == "keys":
-		f.apiKeyAPI(w, r, parts[2:], body)
 	case parts[0] == "mpvc":
 		f.volumes(w, r, parts, body)
 	case parts[0] == "vpcs":
@@ -1012,37 +1008,5 @@ func (f *fakeAPI) projectAPI(w http.ResponseWriter, r *http.Request, parts []str
 	case r.Method == "DELETE":
 		delete(f.projects, parts[1])
 		reply(w, 200, map[string]any{"message": "Project deleted successfully"})
-	}
-}
-
-func (f *fakeAPI) apiKeyAPI(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
-	switch {
-	case len(parts) == 0 && r.Method == "GET":
-		out := []map[string]any{}
-		for _, k := range f.apikeys {
-			out = append(out, k)
-		}
-		reply(w, 200, out)
-	case len(parts) == 0:
-		id := f.id("apikey")
-		k := map[string]any{"id": id, "name": body["name"], "role": body["role"], "key_prefix": "cxk_" + id[len(id)-4:], "expires_at": nil}
-		if d, _ := body["expires_in_days"].(float64); d > 0 {
-			k["expires_at"] = "2027-03-02T00:00:00+00:00"
-		}
-		f.apikeys[id] = k
-		out := map[string]any{"key": "cxk_secret_" + id}
-		for kk, v := range k {
-			out[kk] = v
-		}
-		reply(w, 201, out)
-	case r.Method == "DELETE":
-		if _, ok := f.apikeys[parts[0]]; !ok {
-			notFound(w)
-			return
-		}
-		delete(f.apikeys, parts[0])
-		reply(w, 200, map[string]any{"message": "API key deleted"})
-	default:
-		notFound(w)
 	}
 }

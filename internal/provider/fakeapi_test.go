@@ -29,6 +29,8 @@ type fakeAPI struct {
 	dbUsers      map[string]map[string]any // "db/user" -> user
 	buckets      map[string]map[string]any
 	regs         map[string]map[string]any
+	projects     map[string]map[string]any
+	apikeys      map[string]map[string]any
 	ripsOff      bool // reserved IPs turned off: every create answers 503 unavailable
 	clusters     map[string]map[string]any
 	pools        map[string]map[string]any // pool id -> pool (with "cluster_id")
@@ -43,6 +45,11 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		records: map[string]map[string]any{}, servers: map[string]map[string]any{}, polls: map[string]int{},
 		lbs: map[string]map[string]any{}, rips: map[string]map[string]any{}, vpcs: map[string]map[string]any{}, vols: map[string]map[string]any{}, dbs: map[string]map[string]any{}, dbUsers: map[string]map[string]any{},
 		buckets: map[string]map[string]any{}, regs: map[string]map[string]any{},
+		projects: map[string]map[string]any{
+			"p1": {"id": "p1", "name": "Default", "is_default": true},
+			"p2": {"id": "p2", "name": "Staging", "is_default": false},
+		},
+		apikeys:  map[string]map[string]any{},
 		clusters: map[string]map[string]any{}, pools: map[string]map[string]any{},
 	}
 	f.mcs = newFakeMCS()
@@ -76,13 +83,10 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/"), "/")
-	route := r.Method + " " + parts[0]
 	switch {
 	case parts[0] == "users" && parts[1] == "me":
 		reply(w, 200, map[string]any{"id": "u1", "email": "dev@example.com", "organization": map[string]any{"id": "o1", "name": "Acme", "role": "owner"},
 			"api_key": map[string]any{"name": "ci", "role": "developer"}})
-	case route == "GET projects":
-		reply(w, 200, []map[string]any{{"id": "p1", "name": "Default", "is_default": true}, {"id": "p2", "name": "Staging", "is_default": false}})
 	case parts[0] == "ssh-keys":
 		f.sshKeys(w, r, parts, body)
 	case parts[0] == "firewalls":
@@ -99,6 +103,10 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.bucketAPI(w, r, parts, body)
 	case parts[0] == "registries" && !(len(parts) == 1 && r.Method == "GET"):
 		f.registryAPI(w, r, parts, body)
+	case parts[0] == "projects":
+		f.projectAPI(w, r, parts, body)
+	case parts[0] == "api" && len(parts) >= 2 && parts[1] == "keys":
+		f.apiKeyAPI(w, r, parts[2:], body)
 	case parts[0] == "mpvc":
 		f.volumes(w, r, parts, body)
 	case parts[0] == "vpcs":
@@ -924,5 +932,79 @@ func (f *fakeAPI) registryAPI(w http.ResponseWriter, r *http.Request, parts []st
 	case "DELETE":
 		delete(f.regs, parts[1])
 		reply(w, 200, map[string]any{"message": "deleted"})
+	}
+}
+
+func (f *fakeAPI) projectAPI(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
+	if len(parts) == 1 {
+		if r.Method == "GET" {
+			out := []map[string]any{}
+			for _, p := range f.projects {
+				out = append(out, p)
+			}
+			reply(w, 200, out)
+			return
+		}
+		p := map[string]any{"id": f.id("prj"), "name": body["name"], "description": body["description"], "is_default": false}
+		f.projects[p["id"].(string)] = p
+		reply(w, 201, p)
+		return
+	}
+	p, ok := f.projects[parts[1]]
+	if !ok {
+		notFound(w)
+		return
+	}
+	switch {
+	case len(parts) == 3 && parts[2] == "set-default":
+		for _, o := range f.projects {
+			o["is_default"] = false
+		}
+		p["is_default"] = true
+		reply(w, 200, p)
+	case r.Method == "GET":
+		reply(w, 200, p)
+	case p["is_default"] == true:
+		reply(w, 400, map[string]any{"detail": "Cannot change the default project", "code": "bad_request"})
+	case r.Method == "PATCH":
+		for k, v := range body {
+			p[k] = v
+		}
+		reply(w, 200, p)
+	case r.Method == "DELETE":
+		delete(f.projects, parts[1])
+		reply(w, 200, map[string]any{"message": "Project deleted successfully"})
+	}
+}
+
+func (f *fakeAPI) apiKeyAPI(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
+	switch {
+	case len(parts) == 0 && r.Method == "GET":
+		out := []map[string]any{}
+		for _, k := range f.apikeys {
+			out = append(out, k)
+		}
+		reply(w, 200, out)
+	case len(parts) == 0:
+		id := f.id("apikey")
+		k := map[string]any{"id": id, "name": body["name"], "role": body["role"], "key_prefix": "cxk_" + id[len(id)-4:], "expires_at": nil}
+		if d, _ := body["expires_in_days"].(float64); d > 0 {
+			k["expires_at"] = "2027-03-02T00:00:00+00:00"
+		}
+		f.apikeys[id] = k
+		out := map[string]any{"key": "cxk_secret_" + id}
+		for kk, v := range k {
+			out[kk] = v
+		}
+		reply(w, 201, out)
+	case r.Method == "DELETE":
+		if _, ok := f.apikeys[parts[0]]; !ok {
+			notFound(w)
+			return
+		}
+		delete(f.apikeys, parts[0])
+		reply(w, 200, map[string]any{"message": "API key deleted"})
+	default:
+		notFound(w)
 	}
 }

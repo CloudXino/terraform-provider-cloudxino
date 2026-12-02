@@ -647,7 +647,7 @@ func (f *fakeAPI) k8sClusters(w http.ResponseWriter, r *http.Request, parts []st
 		}
 		w.Header().Set("Content-Type", "application/yaml")
 		_, _ = fmt.Fprintf(w, "apiVersion: v1\nkind: Config\nclusters:\n- name: %s\n  cluster:\n    server: %s\n", c["name"], c["api_endpoint"])
-	case len(parts) == 3 && parts[2] == "nodepools":
+	case len(parts) == 3 && parts[2] == "nodepools" && r.Method == "GET":
 		out := []map[string]any{}
 		for _, p := range f.pools {
 			if p["cluster_id"] == id {
@@ -655,6 +655,31 @@ func (f *fakeAPI) k8sClusters(w http.ResponseWriter, r *http.Request, parts []st
 			}
 		}
 		reply(w, 200, out)
+	case len(parts) == 3 && parts[2] == "nodepools" && r.Method == "POST":
+		count := 2.0
+		if v, ok := body["count"].(float64); ok {
+			count = v
+		}
+		pid := f.id("np")
+		p := map[string]any{"id": pid, "name": body["name"], "cluster_id": id, "size_slug": body["node_size"],
+			"count": count, "min_count": count, "max_count": count, "auto_scaling": false, "status": "pending",
+			"labels": body["labels"], "taints": body["taints"]}
+		if a, ok := body["autoscaling"].(map[string]any); ok && a["enabled"] == true {
+			p["auto_scaling"], p["min_count"], p["max_count"] = true, a["min"], a["max"]
+		}
+		f.pools[pid] = p
+		c["status"] = "updating"
+		f.polls[id] = 0
+		reply(w, 201, p)
+	case len(parts) == 4 && parts[2] == "nodepools" && r.Method == "DELETE":
+		if _, ok := f.pools[parts[3]]; !ok {
+			reply(w, 404, map[string]any{"detail": "Node pool not found", "code": "not_found"})
+			return
+		}
+		delete(f.pools, parts[3])
+		c["status"] = "updating"
+		f.polls[id] = 0
+		reply(w, 200, map[string]any{"message": "Node pool deleted"})
 	case len(parts) == 4 && parts[2] == "nodepools" && r.Method == "PATCH":
 		p, ok := f.pools[parts[3]]
 		if !ok || p["cluster_id"] != id {
@@ -667,6 +692,19 @@ func (f *fakeAPI) k8sClusters(w http.ResponseWriter, r *http.Request, parts []st
 		}
 		if v, ok := body["count"]; ok {
 			p["count"], p["min_count"], p["max_count"], p["status"] = v, v, v, "scaling"
+		}
+		for _, k := range []string{"labels", "taints"} {
+			if v, ok := body[k]; ok {
+				p[k] = v
+			}
+		}
+		if a, ok := body["autoscaling"].(map[string]any); ok {
+			p["auto_scaling"] = a["enabled"]
+			if a["enabled"] == true {
+				p["min_count"], p["max_count"] = a["min"], a["max"]
+			} else {
+				p["min_count"], p["max_count"] = p["count"], p["count"]
+			}
 		}
 		c["status"] = "updating"
 		f.polls[id] = 0

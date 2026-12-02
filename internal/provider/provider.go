@@ -108,6 +108,7 @@ func (p *cloudxinoProvider) Resources(_ context.Context) []func() resource.Resou
 		newRegistryResource,
 		newProjectResource,
 		newAPIKeyResource,
+		newNodePoolResource,
 		newKubernetesClusterResource,
 		newContainerHostResource,
 	}

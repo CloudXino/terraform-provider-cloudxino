@@ -17,6 +17,8 @@ Features:
 - New resource `cloudxino_project`: projects, with `is_default` to make one the team's default.
 - New resource `cloudxino_api_key`: API keys with a `role` and optional expiry; the secret is
   exported as the sensitive `key`. Any change replaces the key.
+- New resource `cloudxino_kubernetes_node_pool`: extra node pools for a cluster, with
+  `node_count`, autoscaling (`autoscale_min`, `autoscale_max`), `labels` and `taints` changed in place.
 - `cloudxino_server`: `daily_backups` and `backup_keep_days`, managed only when set.
 - `cloudxino_server`: changing or removing `vpc_id` now moves the server in place (with a reboot)
   instead of replacing it. New computed `vpc_ip`, the server's address in its VPC.

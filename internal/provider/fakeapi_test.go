@@ -25,6 +25,10 @@ type fakeAPI struct {
 	rips         map[string]map[string]any
 	vpcs         map[string]map[string]any
 	vols         map[string]map[string]any
+	dbs          map[string]map[string]any
+	dbUsers      map[string]map[string]any // "db/user" -> user
+	buckets      map[string]map[string]any
+	regs         map[string]map[string]any
 	ripsOff      bool // reserved IPs turned off: every create answers 503 unavailable
 	clusters     map[string]map[string]any
 	pools        map[string]map[string]any // pool id -> pool (with "cluster_id")
@@ -37,7 +41,8 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	f := &fakeAPI{
 		keys: map[string]map[string]any{}, fws: map[string]map[string]any{}, zones: map[string]map[string]any{},
 		records: map[string]map[string]any{}, servers: map[string]map[string]any{}, polls: map[string]int{},
-		lbs: map[string]map[string]any{}, rips: map[string]map[string]any{}, vpcs: map[string]map[string]any{}, vols: map[string]map[string]any{},
+		lbs: map[string]map[string]any{}, rips: map[string]map[string]any{}, vpcs: map[string]map[string]any{}, vols: map[string]map[string]any{}, dbs: map[string]map[string]any{}, dbUsers: map[string]map[string]any{},
+		buckets: map[string]map[string]any{}, regs: map[string]map[string]any{},
 		clusters: map[string]map[string]any{}, pools: map[string]map[string]any{},
 	}
 	f.mcs = newFakeMCS()
@@ -88,6 +93,12 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.mc2(w, r, parts, body)
 	case parts[0] == "load-balancers":
 		f.loadBalancers(w, r, parts, body)
+	case parts[0] == "mrds":
+		f.databases(w, r, parts, body)
+	case parts[0] == "ms3":
+		f.bucketAPI(w, r, parts, body)
+	case parts[0] == "registries" && !(len(parts) == 1 && r.Method == "GET"):
+		f.registryAPI(w, r, parts, body)
 	case parts[0] == "mpvc":
 		f.volumes(w, r, parts, body)
 	case parts[0] == "vpcs":
@@ -795,5 +806,123 @@ func (f *fakeAPI) volumes(w http.ResponseWriter, r *http.Request, parts []string
 		}
 		v["status"] = "deleting"
 		reply(w, 200, map[string]any{"message": "PVC deletion started"})
+	}
+}
+
+func (f *fakeAPI) databases(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
+	if len(parts) == 1 {
+		d := map[string]any{"id": f.id("db"), "name": body["name"], "engine": body["engine"], "version": "8.4", "size": body["size"],
+			"plan": body["plan"], "read_nodes": 0, "region": "dhaka-1", "status": "creating", "endpoint": "10.0.0.9", "port": 3306,
+			"database_name": "app", "username": "app", "project_id": "p1", "tags": []any{}, "trusted_sources": body["trusted_sources"]}
+		if d["trusted_sources"] == nil {
+			d["trusted_sources"] = []any{}
+		}
+		f.dbs[d["id"].(string)] = d
+		reply(w, 201, d)
+		return
+	}
+	d, ok := f.dbs[parts[1]]
+	if !ok {
+		notFound(w)
+		return
+	}
+	if len(parts) >= 3 {
+		switch parts[2] {
+		case "credentials":
+			reply(w, 200, map[string]any{"host": "10.0.0.9", "port": 3306, "username": "app", "password": "pw-" + parts[1], "uri": "mysql://app:pw@10.0.0.9:3306/app"})
+		case "settings":
+			for k, v := range body {
+				d[k] = v
+			}
+			reply(w, 200, d)
+		case "users":
+			switch {
+			case r.Method == "GET":
+				out := []map[string]any{}
+				for k, u := range f.dbUsers {
+					if strings.HasPrefix(k, parts[1]+"/") {
+						out = append(out, u)
+					}
+				}
+				reply(w, 200, map[string]any{"users": out})
+			case r.Method == "POST":
+				access := body["access"]
+				f.dbUsers[parts[1]+"/"+body["username"].(string)] = map[string]any{"username": body["username"], "host": "%", "access": access}
+				reply(w, 200, map[string]any{"username": body["username"], "password": "generated"})
+			default:
+				delete(f.dbUsers, parts[1]+"/"+parts[3])
+				reply(w, 200, map[string]any{"message": "deleted"})
+			}
+		}
+		return
+	}
+	switch r.Method {
+	case "GET":
+		switch d["status"] {
+		case "creating", "updating":
+			d["status"] = "available"
+		case "deleting":
+			delete(f.dbs, parts[1])
+			notFound(w)
+			return
+		}
+		reply(w, 200, d)
+	case "PATCH":
+		for k, v := range body {
+			d[k] = v
+		}
+		d["status"] = "updating"
+		reply(w, 200, d)
+	case "DELETE":
+		d["status"] = "deleting"
+		reply(w, 200, map[string]any{"message": "deleting"})
+	}
+}
+
+func (f *fakeAPI) bucketAPI(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
+	if len(parts) == 1 {
+		b := map[string]any{"id": f.id("bkt"), "name": body["name"], "region": "dhaka-1", "status": "active", "project_id": "p1",
+			"public_access": body["public_access"] == true, "endpoint": "https://s3.example.com/" + body["name"].(string)}
+		f.buckets[b["id"].(string)] = b
+		reply(w, 201, b)
+		return
+	}
+	b, ok := f.buckets[parts[1]]
+	if !ok {
+		notFound(w)
+		return
+	}
+	switch {
+	case len(parts) == 3:
+		b["public_access"] = body["public_access"]
+		reply(w, 200, map[string]any{"message": "ok"})
+	case r.Method == "GET":
+		reply(w, 200, b)
+	case r.Method == "DELETE":
+		delete(f.buckets, parts[1])
+		reply(w, 200, map[string]any{"message": "deleted"})
+	}
+}
+
+func (f *fakeAPI) registryAPI(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
+	if len(parts) == 1 {
+		g := map[string]any{"id": f.id("reg"), "name": body["name"], "region": "dhaka-1", "status": "creating", "project_id": "p1",
+			"endpoint": "Creating..."}
+		f.regs[g["id"].(string)] = g
+		reply(w, 201, g)
+		return
+	}
+	g, ok := f.regs[parts[1]]
+	if !ok {
+		notFound(w)
+		return
+	}
+	switch r.Method {
+	case "GET":
+		g["status"], g["endpoint"] = "active", "registry.example.com/"+g["name"].(string)
+		reply(w, 200, g)
+	case "DELETE":
+		delete(f.regs, parts[1])
+		reply(w, 200, map[string]any{"message": "deleted"})
 	}
 }

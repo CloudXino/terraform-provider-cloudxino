@@ -23,6 +23,7 @@ type fakeAPI struct {
 	polls        map[string]int // server id -> GETs since a change (drives status transitions)
 	lbs          map[string]map[string]any
 	rips         map[string]map[string]any
+	vpcs         map[string]map[string]any
 	ripsOff      bool // reserved IPs turned off: every create answers 503 unavailable
 	clusters     map[string]map[string]any
 	pools        map[string]map[string]any // pool id -> pool (with "cluster_id")
@@ -35,7 +36,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	f := &fakeAPI{
 		keys: map[string]map[string]any{}, fws: map[string]map[string]any{}, zones: map[string]map[string]any{},
 		records: map[string]map[string]any{}, servers: map[string]map[string]any{}, polls: map[string]int{},
-		lbs: map[string]map[string]any{}, rips: map[string]map[string]any{},
+		lbs: map[string]map[string]any{}, rips: map[string]map[string]any{}, vpcs: map[string]map[string]any{},
 		clusters: map[string]map[string]any{}, pools: map[string]map[string]any{},
 	}
 	f.mcs = newFakeMCS()
@@ -86,6 +87,8 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.mc2(w, r, parts, body)
 	case parts[0] == "load-balancers":
 		f.loadBalancers(w, r, parts, body)
+	case parts[0] == "vpcs":
+		f.vpcAPI(w, r, parts, body)
 	case parts[0] == "reserved-ips":
 		f.reservedIPs(w, r, parts, body)
 	case parts[0] == "clusters":
@@ -321,6 +324,7 @@ func (f *fakeAPI) mc2(w http.ResponseWriter, r *http.Request, parts []string, bo
 			s := map[string]any{"id": f.id("srv"), "name": body["name"], "image": body["image"], "size": body["size"], "region": region,
 				"status": "creating", "ip_type": body["ip_type"], "login_method": body["login_method"], "project_id": project,
 				"tags": strList(body["tags"]), "ssh_key_ids": strList(body["ssh_key_ids"]), "cpu": spec[0], "memory": spec[1], "disk": spec[2]}
+			f.joinVPC(s, body["vpc_id"])
 			f.servers[s["id"].(string)] = s
 			reply(w, 201, s)
 		}
@@ -329,6 +333,11 @@ func (f *fakeAPI) mc2(w http.ResponseWriter, r *http.Request, parts []string, bo
 	s, ok := f.servers[parts[1]]
 	if !ok {
 		notFound(w)
+		return
+	}
+	if len(parts) == 3 && parts[2] == "vpc" {
+		f.joinVPC(s, body["vpc_id"])
+		reply(w, 202, map[string]any{"to": body["vpc_id"], "pending": true})
 		return
 	}
 	if len(parts) == 3 && parts[2] == "resize" {
@@ -633,5 +642,84 @@ func (f *fakeAPI) k8sClusters(w http.ResponseWriter, r *http.Request, parts []st
 		reply(w, 200, p)
 	default:
 		notFound(w)
+	}
+}
+
+// joinVPC puts a server in a VPC (nil: takes it out) and gives it the next address there.
+func (f *fakeAPI) joinVPC(s map[string]any, vpcID any) {
+	id, _ := vpcID.(string)
+	if id == "" {
+		s["vpc_id"], s["vpc_ip"] = nil, nil
+		return
+	}
+	f.seq++
+	s["vpc_id"], s["vpc_ip"] = id, fmt.Sprintf("10.10.0.%d", f.seq)
+}
+
+func (f *fakeAPI) vpcView(v map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, val := range v {
+		out[k] = val
+	}
+	members := []map[string]any{}
+	for _, s := range f.servers {
+		if s["vpc_id"] == v["id"] {
+			members = append(members, map[string]any{"id": s["id"], "name": s["name"], "status": s["status"], "private_ip": s["vpc_ip"]})
+		}
+	}
+	out["members"], out["member_count"] = members, len(members)
+	return out
+}
+
+func (f *fakeAPI) vpcAPI(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
+	if len(parts) == 1 {
+		switch r.Method {
+		case "GET":
+			out := []map[string]any{}
+			for _, v := range f.vpcs {
+				out = append(out, f.vpcView(v))
+			}
+			reply(w, 200, out)
+		case "POST":
+			v := map[string]any{"id": f.id("vpc"), "name": body["name"], "description": body["description"], "region": "dhaka-1",
+				"ip_range": "10.10.0.0/20", "status": "active", "is_default": false, "firewall_allow": true, "project_id": "p1"}
+			for _, k := range []string{"region", "ip_range", "project_id"} {
+				if body[k] != nil {
+					v[k] = body[k]
+				}
+			}
+			f.vpcs[v["id"].(string)] = v
+			reply(w, 201, f.vpcView(v))
+		}
+		return
+	}
+	v, ok := f.vpcs[parts[1]]
+	if !ok {
+		notFound(w)
+		return
+	}
+	switch r.Method {
+	case "GET":
+		reply(w, 200, f.vpcView(v))
+	case "PATCH":
+		for _, k := range []string{"name", "firewall_allow"} {
+			if body[k] != nil {
+				v[k] = body[k]
+			}
+		}
+		if d, ok := body["description"].(string); ok {
+			v["description"] = d
+			if d == "" {
+				v["description"] = nil
+			}
+		}
+		reply(w, 200, f.vpcView(v))
+	case "DELETE":
+		if f.vpcView(v)["member_count"].(int) > 0 {
+			reply(w, 409, map[string]any{"detail": "Move the servers out first", "code": "conflict"})
+			return
+		}
+		delete(f.vpcs, parts[1])
+		reply(w, 200, map[string]any{"message": "VPC deleted"})
 	}
 }

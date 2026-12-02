@@ -1,3 +1,15 @@
+## 0.1.8 (Unreleased)
+
+Features:
+
+- New resource `cloudxino_vpc` and data source `cloudxino_vpc`: free private networks for CC2
+  servers in one region (`name`, `description`, `region`, `ip_range`, `project_id`,
+  `firewall_allow`). The data source lists member servers and their private addresses.
+- `cloudxino_server`: changing or removing `vpc_id` now moves the server in place (with a reboot)
+  instead of replacing it. New computed `vpc_ip`, the server's address in its VPC.
+
+Uses cloudxino-go with the `VPCs` service and `Servers.SetVPC` / `WaitVPC`.
+
 ## 0.1.7 (November 26, 2026)
 
 Features:

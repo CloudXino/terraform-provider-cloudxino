@@ -48,6 +48,7 @@ type serverModel struct {
 	Status      types.String   `tfsdk:"status"`
 	IPAddress   types.String   `tfsdk:"ip_address"`
 	PrivateIP   types.String   `tfsdk:"private_ip"`
+	VPCIP       types.String   `tfsdk:"vpc_ip"`
 	CPU         types.Int64    `tfsdk:"cpu"`
 	Memory      types.Int64    `tfsdk:"memory"`
 	Disk        types.Int64    `tfsdk:"disk"`
@@ -96,7 +97,11 @@ func (r *serverResource) Schema(ctx context.Context, _ resource.SchemaRequest, r
 				Optional: true, Sensitive: true, PlanModifiers: replace,
 				Description: "Root password when `login_method` is `password`: 10-128 characters with a lower case letter, an upper case letter and a digit. Kept in state.",
 			},
-			"vpc_id":     schema.StringAttribute{Optional: true, PlanModifiers: replace},
+			"vpc_id": schema.StringAttribute{
+				Optional: true,
+				Description: "ID of a `cloudxino_vpc` in the same region to put the server in. Changing or removing it " +
+					"moves the server in place and reboots it so it takes the new private address.",
+			},
 			"project_id": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: keepReplace, Description: "Left out = the team's default project."},
 			"ssh_key_ids": schema.SetAttribute{
 				Optional: true, Computed: true, ElementType: types.StringType, Default: emptySet,
@@ -110,6 +115,7 @@ func (r *serverResource) Schema(ctx context.Context, _ resource.SchemaRequest, r
 			"status":     schema.StringAttribute{Computed: true},
 			"ip_address": schema.StringAttribute{Computed: true, PlanModifiers: keep},
 			"private_ip": schema.StringAttribute{Computed: true, PlanModifiers: keep},
+			"vpc_ip":     schema.StringAttribute{Computed: true, Description: "The server's address in its VPC; empty when in none."},
 			"cpu":        schema.Int64Attribute{Computed: true},
 			"memory":     schema.Int64Attribute{Computed: true, Description: "MB."},
 			"disk":       schema.Int64Attribute{Computed: true, Description: "GB."},
@@ -138,6 +144,7 @@ func (m *serverModel) fill(s *cloudxino.Server) {
 	m.Status = strValue(s.Status)
 	m.IPAddress = strValue(s.IpAddress)
 	m.PrivateIP = strValue(s.PrivateIp)
+	m.VPCIP = strValueOrEmpty(s.VpcIp)
 	m.CPU = intValue(s.Cpu)
 	m.Memory = intValue(s.Memory)
 	m.Disk = intValue(s.Disk)
@@ -245,6 +252,22 @@ func (r *serverResource) Update(ctx context.Context, req resource.UpdateRequest,
 		}
 		if err != nil {
 			apiError(&resp.Diagnostics, "resize the server", err)
+			resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+			return
+		}
+	}
+	if plan.VPCID.ValueString() != state.VPCID.ValueString() {
+		if _, err := r.client.Servers.SetVPC(ctx, id, plan.VPCID.ValueString(), true); err != nil {
+			apiError(&resp.Diagnostics, "move the server to another VPC", err)
+			resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+			return
+		}
+		srv, err := r.client.Servers.WaitVPC(ctx, id, &cloudxino.WaitOptions{Interval: waitInterval, Timeout: timeout})
+		if srv != nil {
+			state.fill(srv)
+		}
+		if err != nil {
+			apiError(&resp.Diagnostics, "move the server to another VPC", err)
 			resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 			return
 		}

@@ -100,6 +100,7 @@ func (p *cloudxinoProvider) Resources(_ context.Context) []func() resource.Resou
 		newLoadBalancerResource,
 		newReservedIPResource,
 		newReservedIPAssignmentResource,
+		newVPCResource,
 		newKubernetesClusterResource,
 		newContainerHostResource,
 	}
@@ -113,6 +114,7 @@ func (p *cloudxinoProvider) DataSources(_ context.Context) []func() datasource.D
 		newServerDataSource,
 		newDNSZoneDataSource,
 		newReservedIPDataSource,
+		newVPCDataSource,
 		newKubernetesClusterDataSource,
 		newContainerHostDataSource,
 		newContainerHostPlansDataSource,

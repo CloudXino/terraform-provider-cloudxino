@@ -45,7 +45,7 @@ resource "cloudxino_server" "web" {
 - `ssh_key_ids` (Set of String) IDs of `cloudxino_ssh_key`s to put on the server (at creation only).
 - `tags` (Set of String) Labels; Cloud Firewalls can apply by tag.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
-- `vpc_id` (String)
+- `vpc_id` (String) ID of a `cloudxino_vpc` in the same region to put the server in. Changing or removing it moves the server in place and reboots it so it takes the new private address.
 
 ### Read-Only
 
@@ -57,6 +57,7 @@ resource "cloudxino_server" "web" {
 - `memory` (Number) MB.
 - `private_ip` (String)
 - `status` (String)
+- `vpc_ip` (String) The server's address in its VPC; empty when in none.
 
 <a id="nestedatt--timeouts"></a>
 ### Nested Schema for `timeouts`

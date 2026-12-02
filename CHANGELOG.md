@@ -1,3 +1,29 @@
+## 0.1.8 (Unreleased)
+
+Features:
+
+- New resource `cloudxino_vpc` and data source `cloudxino_vpc`: free private networks for CC2
+  servers in one region (`name`, `description`, `region`, `ip_range`, `project_id`,
+  `firewall_allow`). The data source lists member servers and their private addresses.
+- New resource `cloudxino_volume` and data source `cloudxino_volume`: block storage volumes.
+  `server_id` attaches one; changing it moves the volume, removing it detaches it (data kept).
+- New resource `cloudxino_database`: managed databases (MySQL, PostgreSQL, Valkey). `size`,
+  `plan`, `read_nodes`, `tags` and `trusted_sources` change in place; `host`, `port`, `username`,
+  `password` and `uri` are exported (the last two sensitive).
+- New resource `cloudxino_database_user`: a `readwrite` or `readonly` user with a generated password.
+- New resource `cloudxino_bucket`: object storage (CS3) buckets; `public_access` changes in place.
+- New resource `cloudxino_container_registry`: Container Hub registries, for a container host's
+  `registry_ids`.
+- New resource `cloudxino_project`: projects, with `is_default` to make one the team's default.
+- New resource `cloudxino_kubernetes_node_pool`: extra node pools for a cluster, with
+  `node_count`, autoscaling (`autoscale_min`, `autoscale_max`), `labels` and `taints` changed in place.
+- `cloudxino_server`: `daily_backups` and `backup_keep_days`, managed only when set.
+- `cloudxino_server`: changing or removing `vpc_id` now moves the server in place (with a reboot)
+  instead of replacing it. New computed `vpc_ip`, the server's address in its VPC.
+
+Uses cloudxino-go with the `VPCs` and `Volumes` services, `Servers.SetVPC` / `WaitVPC` and
+`Servers.SetBackupPolicy`, and the `Databases`, `Buckets` and `Registries` services, and `Projects.SetDefault`.
+
 ## 0.1.7 (November 26, 2026)
 
 Features:

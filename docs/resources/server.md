@@ -20,6 +20,9 @@ resource "cloudxino_server" "web" {
   ssh_key_ids = [cloudxino_ssh_key.laptop.id]
   tags        = ["web"]
 
+  daily_backups    = true # left out: not managed by Terraform
+  backup_keep_days = 14
+
   timeouts = {
     create = "20m"
   }
@@ -37,6 +40,8 @@ resource "cloudxino_server" "web" {
 
 ### Optional
 
+- `backup_keep_days` (Number) How many days daily backups are kept. Managed only when set.
+- `daily_backups` (Boolean) Take a backup every day. Managed only when set.
 - `ip_type` (String) `public` (own IPv4) or `nat` (shared IP with a port range).
 - `login_method` (String) `key` (SSH keys only) or `password`.
 - `password` (String, Sensitive) Root password when `login_method` is `password`: 10-128 characters with a lower case letter, an upper case letter and a digit. Kept in state.
@@ -45,7 +50,7 @@ resource "cloudxino_server" "web" {
 - `ssh_key_ids` (Set of String) IDs of `cloudxino_ssh_key`s to put on the server (at creation only).
 - `tags` (Set of String) Labels; Cloud Firewalls can apply by tag.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
-- `vpc_id` (String)
+- `vpc_id` (String) ID of a `cloudxino_vpc` in the same region to put the server in. Changing or removing it moves the server in place and reboots it so it takes the new private address.
 
 ### Read-Only
 
@@ -57,6 +62,7 @@ resource "cloudxino_server" "web" {
 - `memory` (Number) MB.
 - `private_ip` (String)
 - `status` (String)
+- `vpc_ip` (String) The server's address in its VPC; empty when in none.
 
 <a id="nestedatt--timeouts"></a>
 ### Nested Schema for `timeouts`

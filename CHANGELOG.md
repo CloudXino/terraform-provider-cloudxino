@@ -5,10 +5,14 @@ Features:
 - New resource `cloudxino_vpc` and data source `cloudxino_vpc`: free private networks for CC2
   servers in one region (`name`, `description`, `region`, `ip_range`, `project_id`,
   `firewall_allow`). The data source lists member servers and their private addresses.
+- New resource `cloudxino_volume` and data source `cloudxino_volume`: block storage volumes.
+  `server_id` attaches one; changing it moves the volume, removing it detaches it (data kept).
+- `cloudxino_server`: `daily_backups` and `backup_keep_days`, managed only when set.
 - `cloudxino_server`: changing or removing `vpc_id` now moves the server in place (with a reboot)
   instead of replacing it. New computed `vpc_ip`, the server's address in its VPC.
 
-Uses cloudxino-go with the `VPCs` service and `Servers.SetVPC` / `WaitVPC`.
+Uses cloudxino-go with the `VPCs` and `Volumes` services, `Servers.SetVPC` / `WaitVPC` and
+`Servers.SetBackupPolicy`.
 
 ## 0.1.7 (November 26, 2026)
 

@@ -24,6 +24,7 @@ type fakeAPI struct {
 	lbs          map[string]map[string]any
 	rips         map[string]map[string]any
 	vpcs         map[string]map[string]any
+	vols         map[string]map[string]any
 	ripsOff      bool // reserved IPs turned off: every create answers 503 unavailable
 	clusters     map[string]map[string]any
 	pools        map[string]map[string]any // pool id -> pool (with "cluster_id")
@@ -36,7 +37,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	f := &fakeAPI{
 		keys: map[string]map[string]any{}, fws: map[string]map[string]any{}, zones: map[string]map[string]any{},
 		records: map[string]map[string]any{}, servers: map[string]map[string]any{}, polls: map[string]int{},
-		lbs: map[string]map[string]any{}, rips: map[string]map[string]any{}, vpcs: map[string]map[string]any{},
+		lbs: map[string]map[string]any{}, rips: map[string]map[string]any{}, vpcs: map[string]map[string]any{}, vols: map[string]map[string]any{},
 		clusters: map[string]map[string]any{}, pools: map[string]map[string]any{},
 	}
 	f.mcs = newFakeMCS()
@@ -87,6 +88,8 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.mc2(w, r, parts, body)
 	case parts[0] == "load-balancers":
 		f.loadBalancers(w, r, parts, body)
+	case parts[0] == "mpvc":
+		f.volumes(w, r, parts, body)
 	case parts[0] == "vpcs":
 		f.vpcAPI(w, r, parts, body)
 	case parts[0] == "reserved-ips":
@@ -333,6 +336,15 @@ func (f *fakeAPI) mc2(w http.ResponseWriter, r *http.Request, parts []string, bo
 	s, ok := f.servers[parts[1]]
 	if !ok {
 		notFound(w)
+		return
+	}
+	if len(parts) == 3 && parts[2] == "backup-policy" {
+		days := 7
+		if v, ok := body["keep_days"].(float64); ok {
+			days = int(v)
+		}
+		s["backup_policy"] = map[string]any{"daily": body["daily"], "keep_days": days}
+		reply(w, 200, s["backup_policy"])
 		return
 	}
 	if len(parts) == 3 && parts[2] == "vpc" {
@@ -721,5 +733,67 @@ func (f *fakeAPI) vpcAPI(w http.ResponseWriter, r *http.Request, parts []string,
 		}
 		delete(f.vpcs, parts[1])
 		reply(w, 200, map[string]any{"message": "VPC deleted"})
+	}
+}
+
+// volumes: attach / detach / create settle on the next look, like the worker jobs.
+func (f *fakeAPI) volumes(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
+	if len(parts) == 1 && r.Method == "POST" {
+		v := map[string]any{"id": f.id("vol"), "name": body["name"], "size": body["size"], "status": "pending",
+			"region": "dhaka-1", "mc2_instance_id": body["mc2_instance_id"]}
+		if id, ok := body["mc2_instance_id"].(string); ok {
+			v["region"] = f.servers[id]["region"]
+		} else if body["region"] != nil {
+			v["region"] = body["region"]
+		}
+		f.vols[v["id"].(string)] = v
+		reply(w, 201, v)
+		return
+	}
+	if len(parts) == 1 {
+		out := []map[string]any{}
+		for _, v := range f.vols {
+			out = append(out, v)
+		}
+		reply(w, 200, out)
+		return
+	}
+	v, ok := f.vols[parts[1]]
+	if !ok {
+		notFound(w)
+		return
+	}
+	if len(parts) == 3 {
+		if parts[2] == "attach" {
+			v["status"], v["mc2_instance_id"] = "attaching", body["resource_id"]
+		} else {
+			v["status"] = "detaching"
+		}
+		reply(w, 200, map[string]any{"message": "started"})
+		return
+	}
+	switch r.Method {
+	case "GET":
+		switch v["status"] {
+		case "pending", "attaching":
+			v["status"] = "available"
+			if v["mc2_instance_id"] != nil {
+				v["status"], v["device"] = "bound", "/dev/disk/by-id/scsi-0QEMU_"+parts[1]
+			}
+		case "detaching":
+			v["status"], v["mc2_instance_id"], v["device"] = "available", nil, nil
+		case "deleting":
+			delete(f.vols, parts[1])
+			notFound(w)
+			return
+		}
+		reply(w, 200, v)
+	case "DELETE":
+		if v["mc2_instance_id"] != nil {
+			reply(w, 409, map[string]any{"detail": "Detach the volume first", "code": "conflict"})
+			return
+		}
+		v["status"] = "deleting"
+		reply(w, 200, map[string]any{"message": "PVC deletion started"})
 	}
 }

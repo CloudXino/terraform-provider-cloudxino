@@ -10,6 +10,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
@@ -49,6 +51,8 @@ type serverModel struct {
 	IPAddress   types.String   `tfsdk:"ip_address"`
 	PrivateIP   types.String   `tfsdk:"private_ip"`
 	VPCIP       types.String   `tfsdk:"vpc_ip"`
+	DailyBackup types.Bool     `tfsdk:"daily_backups"`
+	BackupDays  types.Int64    `tfsdk:"backup_keep_days"`
 	CPU         types.Int64    `tfsdk:"cpu"`
 	Memory      types.Int64    `tfsdk:"memory"`
 	Disk        types.Int64    `tfsdk:"disk"`
@@ -112,6 +116,14 @@ func (r *serverResource) Schema(ctx context.Context, _ resource.SchemaRequest, r
 				Optional: true, Computed: true, ElementType: types.StringType, Default: emptySet,
 				Description: "Labels; Cloud Firewalls can apply by tag.",
 			},
+			"daily_backups": schema.BoolAttribute{
+				Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+				Description: "Take a backup every day. Managed only when set.",
+			},
+			"backup_keep_days": schema.Int64Attribute{
+				Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				Description: "How many days daily backups are kept. Managed only when set.",
+			},
 			"status":     schema.StringAttribute{Computed: true},
 			"ip_address": schema.StringAttribute{Computed: true, PlanModifiers: keep},
 			"private_ip": schema.StringAttribute{Computed: true, PlanModifiers: keep},
@@ -149,6 +161,35 @@ func (m *serverModel) fill(s *cloudxino.Server) {
 	m.Memory = intValue(s.Memory)
 	m.Disk = intValue(s.Disk)
 	m.CreatedAt = strValue(s.CreatedAt)
+	daily, days := false, int64(0)
+	if s.BackupPolicy != nil {
+		pol := *s.BackupPolicy
+		daily, _ = pol["daily"].(bool)
+		if v, ok := pol["keep_days"].(float64); ok {
+			days = int64(v)
+		}
+	}
+	m.DailyBackup = types.BoolValue(daily)
+	m.BackupDays = types.Int64Value(days)
+}
+
+// setBackups saves daily_backups / backup_keep_days when the plan sets them and they differ.
+func (r *serverResource) setBackups(ctx context.Context, id string, plan, state serverModel) error {
+	wantDaily := plan.DailyBackup.ValueBool()
+	wantDays := plan.BackupDays.ValueInt64()
+	dailySet := !plan.DailyBackup.IsUnknown() && !plan.DailyBackup.IsNull()
+	daysSet := !plan.BackupDays.IsUnknown() && !plan.BackupDays.IsNull()
+	if !dailySet {
+		wantDaily = state.DailyBackup.ValueBool()
+	}
+	if !daysSet {
+		wantDays = 0
+	}
+	if wantDaily == state.DailyBackup.ValueBool() && (!daysSet || wantDays == state.BackupDays.ValueInt64()) {
+		return nil
+	}
+	_, err := r.client.Servers.SetBackupPolicy(ctx, id, wantDaily, int(wantDays))
+	return err
 }
 
 func (r *serverResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -157,6 +198,7 @@ func (r *serverResource) Create(ctx context.Context, req resource.CreateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	want := plan // fill below overwrites the computed attributes
 	timeout, d := plan.Timeouts.Create(ctx, serverCreateTimeout)
 	resp.Diagnostics.Append(d...)
 	keys := stringsFromSet(ctx, plan.SSHKeyIDs, &resp.Diagnostics)
@@ -194,6 +236,15 @@ func (r *serverResource) Create(ctx context.Context, req resource.CreateRequest,
 	}
 	if err != nil {
 		apiError(&resp.Diagnostics, "bring the server up", err)
+		return
+	}
+	if err := r.setBackups(ctx, srv.Id, want, plan); err != nil {
+		apiError(&resp.Diagnostics, "set the server's daily backups", err)
+		return
+	}
+	if srv, err = r.client.Servers.Get(ctx, srv.Id); err == nil {
+		plan.fill(srv)
+		resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 	}
 }
 
@@ -255,6 +306,11 @@ func (r *serverResource) Update(ctx context.Context, req resource.UpdateRequest,
 			resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 			return
 		}
+	}
+	if err := r.setBackups(ctx, id, plan, state); err != nil {
+		apiError(&resp.Diagnostics, "set the server's daily backups", err)
+		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+		return
 	}
 	if plan.VPCID.ValueString() != state.VPCID.ValueString() {
 		if _, err := r.client.Servers.SetVPC(ctx, id, plan.VPCID.ValueString(), true); err != nil {
